@@ -583,6 +583,8 @@ public final class CampaignOption<T> {
           of(Integer.class, 4, "checkMutualAncestorsDepth");
     public static final CampaignOption<Boolean> LOG_MARRIAGE_NAME_CHANGES =
           of(Boolean.class, false, "logMarriageNameChanges");
+    public static final CampaignOption<Boolean> NO_NAME_CHANGE_ON_MARRIAGE =
+          of(Boolean.class, false, "noNameChangeOnMarriage");
     public static final CampaignOption<Map<MergingSurnameStyle, Integer>> MARRIAGE_SURNAME_WEIGHTS =
           ofRaw(Map.class, HashMap::new, "marriageSurnameWeights");
     public static final CampaignOption<RandomMarriageMethod> RANDOM_MARRIAGE_METHOD =
