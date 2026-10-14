@@ -133,6 +133,7 @@ import mekhq.gui.dialog.ResolveScenarioWizardDialog;
 import mekhq.gui.panels.StartupScreenPanel;
 import mekhq.gui.preferences.StringPreference;
 import mekhq.gui.utilities.ObservableString;
+import mekhq.rpc.GmRpcServer;
 import mekhq.service.AutosaveService;
 import mekhq.service.IAutosaveService;
 import mekhq.utilities.ScenarioUtils;
@@ -175,6 +176,9 @@ public class MekHQ implements GameListener {
     private final IconPackage iconPackage = new IconPackage();
 
     private final IAutosaveService autosaveService;
+
+    // GM RPC server; does nothing unless -Dmekhq.rpc.port is set
+    private final GmRpcServer gmRpcServer = new GmRpcServer();
     // endregion Variable Declarations
     private static final SanityInputFilter sanityInputFilter = new SanityInputFilter();
     private static final String defaultTheme = "com.formdev.flatlaf.FlatDarculaLaf";
@@ -288,6 +292,7 @@ public class MekHQ implements GameListener {
      * restart back to the splash screen
      */
     public void restart() {
+        gmRpcServer.stop();
         deactivateCampaign();
         new StartupScreenPanel(this).getFrame().setVisible(true);
     }
@@ -390,6 +395,7 @@ public class MekHQ implements GameListener {
         campaignGUI = new CampaignGUI(this);
         campaign.setGUI(campaignGUI);
         campaignController.activate();
+        gmRpcServer.start(this);
     }
 
     /**
