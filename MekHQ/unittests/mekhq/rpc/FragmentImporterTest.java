@@ -49,6 +49,7 @@ import mekhq.campaign.Campaign;
 import mekhq.campaign.mission.Contract;
 import mekhq.campaign.mission.Mission;
 import mekhq.campaign.mission.Scenario;
+import mekhq.campaign.mission.enums.MissionStatus;
 import mekhq.campaign.mission.enums.ScenarioStatus;
 import mekhq.campaign.universe.Systems;
 import mekhq.campaign.universe.TestSystems;
@@ -242,6 +243,50 @@ class FragmentImporterTest {
         Contract contract = (Contract) campaign.getMission(result.missionId());
         assertEquals(LocalDate.of(3067, 3, 1), contract.getStartDate());
         assertEquals(LocalDate.of(3067, 6, 1), contract.getEndingDate());
+    }
+
+    @Test
+    void contractWithStartDateOnlyKeepsIt() {
+        FragmentImporter.ImportResult result = importer.importMission(bytes(
+              mission(CONTRACT, "<nMonths>3</nMonths><startDate>3067-09-01</startDate>")));
+        Contract contract = (Contract) campaign.getMission(result.missionId());
+        assertEquals(LocalDate.of(3067, 9, 1), contract.getStartDate());
+        assertEquals(LocalDate.of(3067, 12, 1), contract.getEndingDate());
+    }
+
+    @Test
+    void contractEndingBeforeItStartsRejected() {
+        RpcException ex = assertThrows(RpcException.class, () -> importer.importMission(bytes(
+              mission(CONTRACT, "<nMonths>3</nMonths><startDate>3067-06-01</startDate>"
+                                      + "<endDate>3067-03-01</endDate>"))));
+        assertEquals(400, ex.getStatus());
+        assertUnchanged(0, 0);
+    }
+
+    @Test
+    void closedMissionWithScenariosRejected() {
+        RpcException ex = assertThrows(RpcException.class, () -> importer.importMission(bytes(
+              mission(MISSION, "<status>SUCCESS</status><scenarios>" + scenario(SCENARIO, "")
+                                     + "</scenarios>"))));
+        assertEquals(400, ex.getStatus());
+        assertUnchanged(0, 0);
+    }
+
+    @Test
+    void closedMissionWithoutScenariosAccepted() {
+        FragmentImporter.ImportResult result = importer.importMission(bytes(
+              mission(MISSION, "<status>SUCCESS</status>")));
+        assertTrue(campaign.getMission(result.missionId()).getStatus().isCompleted());
+    }
+
+    @Test
+    void importScenarioIntoClosedMissionIs409() {
+        Mission existing = addExistingMission();
+        existing.setStatus(MissionStatus.FAILED);
+        RpcException ex = assertThrows(RpcException.class,
+              () -> importer.importScenario(existing.getId(), bytes(scenario(SCENARIO, ""))));
+        assertEquals(409, ex.getStatus());
+        assertUnchanged(1, 1);
     }
 
     @Test
