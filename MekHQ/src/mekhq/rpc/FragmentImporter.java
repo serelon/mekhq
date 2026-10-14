@@ -140,9 +140,19 @@ public class FragmentImporter {
                 mission.setSystemId(current.getId());
             }
         }
-        if (mission instanceof Contract contract
-                  && ((contract.getStartDate() == null) || (contract.getEndingDate() == null))) {
-            contract.setStartAndEndDate(today);
+        if (mission instanceof Contract contract) {
+            LocalDate start = contract.getStartDate();
+            LocalDate end = contract.getEndingDate();
+            if ((start == null) || (end == null)) {
+                // Keep a given start date; derive the end from <nMonths>
+                contract.setStartAndEndDate((start == null) ? today : start);
+            } else if (end.isBefore(start)) {
+                throw new RpcException(400, "Contract <endDate> " + end + " is before <startDate> " + start);
+            }
+        }
+        if (!scenarios.isEmpty() && mission.getStatus().isCompleted()) {
+            throw new RpcException(400, "Mission status " + mission.getStatus().name()
+                                              + " is closed; a mission with scenarios must be ACTIVE");
         }
         for (int i = 0; i < scenarios.size(); i++) {
             validateScenario(scenarios.get(i), scenarioElements.get(i));
@@ -172,12 +182,17 @@ public class FragmentImporter {
      *
      * @return the ids assigned
      *
-     * @throws RpcException 404 if the mission does not exist; 400 if the fragment is malformed or fails validation
+     * @throws RpcException 404 if the mission does not exist; 409 if it is closed; 400 if the fragment is malformed or
+     *                      fails validation
      */
     public ImportResult importScenario(int missionId, byte[] xml) {
         Mission mission = campaign.getMission(missionId);
         if (mission == null) {
             throw new RpcException(404, "No mission with id " + missionId);
+        }
+        if (mission.getStatus().isCompleted()) {
+            throw new RpcException(409, "Mission " + missionId + " is closed (" + mission.getStatus().name()
+                                              + "); scenarios can only be added to an active mission");
         }
         Element root = parseRoot(xml, "scenario");
         requireType(root, SCENARIO_TYPES, "scenario");

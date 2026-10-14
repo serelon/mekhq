@@ -94,9 +94,12 @@ public class EdtBridge {
      * @return the job's result
      *
      * @throws BusyException        if MekHQ reported a busy reason
-     * @throws RpcException         503 if the job was not started within {@code timeout}, or whatever the job threw
+     * @throws RpcException         503 if the job was not started within {@code timeout} or the caller was
+     *                              interrupted before it started, or whatever the job threw
      * @throws Exception            any other exception thrown by the job
-     * @throws InterruptedException if the calling thread is interrupted while waiting
+     *
+     * <p>If the calling thread is interrupted before the job starts, the job is cancelled (it never runs) and a 503 is
+     * thrown; once the job has started, interrupts are deferred until it finishes.</p>
      */
     public <T> T call(Callable<T> work, Duration timeout) throws Exception {
         final AtomicInteger state = new AtomicInteger(NEW);
@@ -131,7 +134,18 @@ public class EdtBridge {
                           "MekHQ did not start the request within " + timeout.toSeconds() + " s (timed out)");
                 }
                 // Already running: never abandon a job that may be mutating the campaign
-                return future.get();
+                return getUninterruptibly(future);
+            } catch (InterruptedException ex) {
+                if (state.compareAndSet(NEW, CANCELLED)) {
+                    Thread.currentThread().interrupt();
+                    throw new RpcException(503, "Request cancelled before MekHQ started it (interrupted)");
+                }
+                // Already running: report its real outcome rather than "not done" (the flag is restored after)
+                try {
+                    return getUninterruptibly(future);
+                } finally {
+                    Thread.currentThread().interrupt();
+                }
             }
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
@@ -139,6 +153,27 @@ public class EdtBridge {
                 throw exception;
             }
             throw new RpcException(500, String.valueOf(cause), cause);
+        }
+    }
+
+    /**
+     * Waits for a job that has already started, ignoring interrupts (the job is bounded by the EDT work itself) and
+     * restoring the interrupt flag afterwards.
+     */
+    private static <T> T getUninterruptibly(CompletableFuture<T> future) throws ExecutionException {
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return future.get();
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }

@@ -49,8 +49,10 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
 import javax.swing.JFrame;
 
@@ -63,6 +65,7 @@ import mekhq.MekHQ;
 import mekhq.campaign.Campaign;
 import mekhq.campaign.events.NewDayEvent;
 import mekhq.gui.CampaignGUI;
+import mekhq.gui.dialog.DataLoadingDialog;
 
 /**
  * Embedded localhost HTTP server that lets an external game-master tool read the live campaign and inject hand-authored
@@ -82,7 +85,8 @@ import mekhq.gui.CampaignGUI;
  * </ul>
  *
  * <p>All campaign access happens on the EDT through an {@link EdtBridge}, which refuses work while a modal dialog is
- * open, while no campaign window is showing, or while a MegaMek game is hosted.</p>
+ * open, while a campaign is being loaded, while no campaign window is showing, or while a MegaMek game is hosted. At
+ * most {@code THREADS - 1} requests wait on the EDT at once, so one worker always stays free for {@code /status}.</p>
  */
 public class GmRpcServer {
     private static final MMLogger LOGGER = MMLogger.create(GmRpcServer.class);
@@ -96,6 +100,8 @@ public class GmRpcServer {
     private static final long MAX_DRAIN_BYTES = 32L * 1024 * 1024;
     static final Duration EDT_TIMEOUT = Duration.ofSeconds(30);
     private static final int THREADS = 4;
+    /** EDT-bound requests allowed at once; the remaining worker is kept free for {@code /status}. */
+    static final int EDT_SLOTS = THREADS - 1;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private record Snapshot(String campaign, String date) {
@@ -107,6 +113,9 @@ public class GmRpcServer {
     private Supplier<Campaign> campaignSupplier;
     private boolean eventHandlerRegistered;
     private volatile Snapshot snapshot = new Snapshot(null, null);
+    private final Semaphore edtSlots = new Semaphore(EDT_SLOTS);
+    /** How long to wait for the EDT to start a request; only changed by tests. */
+    volatile Duration edtTimeout = EDT_TIMEOUT;
 
     /**
      * Starts the server for the given MekHQ instance if {@value #PORT_PROPERTY} is set. Must be called on the EDT.
@@ -183,6 +192,13 @@ public class GmRpcServer {
         return (server == null) ? -1 : server.getAddress().getPort();
     }
 
+    /**
+     * @return the address actually bound, or {@code null} when not running
+     */
+    synchronized InetSocketAddress getAddress() {
+        return (server == null) ? null : server.getAddress();
+    }
+
     @Subscribe
     public void handleNewDay(NewDayEvent event) {
         refreshSnapshot();
@@ -215,6 +231,12 @@ public class GmRpcServer {
         JFrame frame = (gui == null) ? null : gui.getFrame();
         if ((frame == null) || !frame.isDisplayable()) {
             return Optional.of("no campaign window is open");
+        }
+        for (Window window : Window.getWindows()) {
+            // Not modal: the old campaign window stays up while the new campaign loads, then is replaced
+            if ((window instanceof DataLoadingDialog) && window.isShowing()) {
+                return Optional.of("a campaign is loading");
+            }
         }
         for (Window window : Window.getWindows()) {
             if ((window instanceof Dialog dialog) && dialog.isModal() && dialog.isShowing()) {
@@ -270,16 +292,16 @@ public class GmRpcServer {
             case "/import/mission" -> {
                 requireMethod(exchange, "POST");
                 byte[] body = readXmlBody(exchange);
-                FragmentImporter.ImportResult result = bridge.call(
-                      () -> new FragmentImporter(campaignSupplier.get()).importMission(body), EDT_TIMEOUT);
+                FragmentImporter.ImportResult result = callOnEdt(
+                      () -> new FragmentImporter(campaignSupplier.get()).importMission(body));
                 sendJson(exchange, 200, result);
             }
             case "/import/scenario" -> {
                 requireMethod(exchange, "POST");
                 byte[] body = readXmlBody(exchange);
                 int missionId = parseMissionParameter(exchange.getRequestURI().getRawQuery());
-                FragmentImporter.ImportResult result = bridge.call(
-                      () -> new FragmentImporter(campaignSupplier.get()).importScenario(missionId, body), EDT_TIMEOUT);
+                FragmentImporter.ImportResult result = callOnEdt(
+                      () -> new FragmentImporter(campaignSupplier.get()).importScenario(missionId, body));
                 sendJson(exchange, 200, result);
             }
             default -> throw new RpcException(404, "Unknown path " + path + " (" + method + ")");
@@ -297,7 +319,7 @@ public class GmRpcServer {
     }
 
     private void handleCampaignXml(HttpExchange exchange) throws Exception {
-        byte[] xml = bridge.call(() -> {
+        byte[] xml = callOnEdt(() -> {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream(1 << 20);
             PrintWriter writer = new PrintWriter(new OutputStreamWriter(buffer, StandardCharsets.UTF_8));
             campaignSupplier.get().writeToXML(writer, false);
@@ -306,8 +328,22 @@ public class GmRpcServer {
                 throw new RpcException(500, "Campaign serialization failed");
             }
             return buffer.toByteArray();
-        }, EDT_TIMEOUT);
+        });
         send(exchange, 200, "application/xml; charset=UTF-8", xml);
+    }
+
+    /**
+     * Runs {@code work} through the bridge, refusing (503) rather than queueing when every EDT slot is taken.
+     */
+    private <T> T callOnEdt(Callable<T> work) throws Exception {
+        if (!edtSlots.tryAcquire()) {
+            throw new RpcException(503, "Too many concurrent RPC requests waiting on MekHQ; retry later");
+        }
+        try {
+            return bridge.call(work, edtTimeout);
+        } finally {
+            edtSlots.release();
+        }
     }
 
     private void checkHost(HttpExchange exchange) {
@@ -327,20 +363,10 @@ public class GmRpcServer {
     }
 
     private static byte[] readXmlBody(HttpExchange exchange) throws IOException {
-        // Read (or drain) the body before any rejection, so the client always gets our response, not a reset
-        byte[] body;
-        try (InputStream in = exchange.getRequestBody()) {
-            body = in.readNBytes(MAX_BODY_BYTES + 1);
-            if (body.length > MAX_BODY_BYTES) {
-                // Drain (bounded) what the client is still sending, so it gets the 413 rather than a reset
-                long drained = 0;
-                byte[] scratch = new byte[64 * 1024];
-                int read;
-                while ((drained < MAX_DRAIN_BYTES) && ((read = in.read(scratch)) != -1)) {
-                    drained += read;
-                }
-                throw new RpcException(413, "Body larger than " + MAX_BODY_BYTES + " bytes");
-            }
+        // Whatever is left unread is drained by send() before the response goes out
+        byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
+        if (body.length > MAX_BODY_BYTES) {
+            throw new RpcException(413, "Body larger than " + MAX_BODY_BYTES + " bytes");
         }
         String auth = exchange.getRequestHeaders().getFirst(AUTH_HEADER);
         if ((auth == null) || !auth.trim().equals("1")) {
@@ -387,10 +413,29 @@ public class GmRpcServer {
         if (exchange.getResponseCode() != -1) {
             return; // headers already sent; nothing more we can do
         }
+        drainRequestBody(exchange);
         exchange.getResponseHeaders().set("Content-Type", contentType);
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);
+        }
+    }
+    /**
+     * Reads (bounded) whatever request body is still unread. Every response goes through here, so a request rejected
+     * before its body was read (bad Host, wrong method, unknown path, 413, ...) still gets our response rather than a
+     * connection reset; the JDK server itself drains only 64 KiB when the exchange closes.
+     */
+    private static void drainRequestBody(HttpExchange exchange) {
+        try {
+            InputStream in = exchange.getRequestBody();
+            long drained = 0;
+            byte[] scratch = new byte[64 * 1024];
+            int read;
+            while ((drained < MAX_DRAIN_BYTES) && ((read = in.read(scratch)) != -1)) {
+                drained += read;
+            }
+        } catch (IOException ignored) {
+            // Client went away or the stream is already closed: nothing left to drain
         }
     }
     // endregion HTTP handling

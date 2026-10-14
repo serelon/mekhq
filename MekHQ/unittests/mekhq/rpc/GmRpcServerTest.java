@@ -33,6 +33,7 @@
 package mekhq.rpc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,7 +44,15 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -235,6 +244,81 @@ class GmRpcServerTest {
         Response response = post("/import/mission", "<mission><name>No type</name></mission>");
         assertEquals(400, response.status());
         assertTrue(response.json().get("error").asText().contains("type"));
+    }
+
+    @Test
+    void bindsToLoopbackOnly() {
+        assertTrue(server.getAddress().getAddress().isLoopbackAddress(), String.valueOf(server.getAddress()));
+    }
+
+    @Test
+    void emptyBodyRejected() throws IOException {
+        Response response = post("/import/mission", "");
+        assertEquals(400, response.status());
+        assertEquals(0, campaign.getMissions().size());
+    }
+
+    @Test
+    void largeBodyRejectedEarlyStillGetsResponse() throws IOException {
+        String big = "x".repeat(1024 * 1024);
+        Response badHost = request("POST", "/import/mission", "evil.example:" + port,
+              "X-MekHQ-RPC: 1\r\nContent-Type: application/xml\r\n", big);
+        assertEquals(403, badHost.status());
+        assertNotNull(badHost.json().get("error"));
+        assertEquals(405, post("/status", big).status());
+        assertEquals(404, post("/nope", big).status());
+        assertEquals(0, campaign.getMissions().size());
+    }
+
+    @Test
+    void busyCampaignXmlIs409WithReason() throws IOException {
+        busy.set(Optional.of("a campaign is loading"));
+        Response response = get("/campaign.xml");
+        assertEquals(409, response.status());
+        assertEquals("a campaign is loading", response.json().get("busy").asText());
+    }
+
+    @Test
+    void statusNeverWaitsOnEdt() throws Exception {
+        // Swap in a server whose EDT never runs anything
+        server.stop();
+        List<Runnable> queued = new CopyOnWriteArrayList<>();
+        server = new GmRpcServer();
+        server.edtTimeout = Duration.ofSeconds(2);
+        server.start(0, () -> campaign, new EdtBridge(queued::add, Optional::empty, null));
+        server.refreshSnapshot();
+        port = server.getPort();
+
+        ExecutorService clients = Executors.newFixedThreadPool(GmRpcServer.EDT_SLOTS);
+        try {
+            List<Future<Response>> pending = new ArrayList<>();
+            for (int i = 0; i < GmRpcServer.EDT_SLOTS; i++) {
+                pending.add(clients.submit(() -> get("/campaign.xml")));
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while ((queued.size() < GmRpcServer.EDT_SLOTS) && (System.nanoTime() < deadline)) {
+                Thread.sleep(10);
+            }
+            assertEquals(GmRpcServer.EDT_SLOTS, queued.size());
+
+            // Every EDT slot is taken: another EDT-bound request is refused at once, /status still answers
+            long start = System.nanoTime();
+            Response overflow = get("/campaign.xml");
+            assertEquals(503, overflow.status());
+            Response status = get("/status");
+            assertEquals(200, status.status());
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1000);
+            for (Future<Response> future : pending) {
+                assertFalse(future.isDone(), "EDT-bound request must still be waiting");
+            }
+
+            // The EDT never starts them: they time out with 503
+            for (Future<Response> future : pending) {
+                assertEquals(503, future.get(10, TimeUnit.SECONDS).status());
+            }
+        } finally {
+            clients.shutdownNow();
+        }
     }
 
     @Test

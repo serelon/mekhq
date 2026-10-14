@@ -34,6 +34,7 @@ package mekhq.rpc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,10 +45,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -96,6 +99,78 @@ class EdtBridgeTest {
         assertEquals(1, queued.size());
         queued.getFirst().run();
         assertFalse(ran.get());
+    }
+
+    @Test
+    void interruptBeforeStartCancelsWork() throws Exception {
+        List<Runnable> queued = new CopyOnWriteArrayList<>();
+        AtomicBoolean ran = new AtomicBoolean();
+        EdtBridge bridge = new EdtBridge(queued::add, Optional::empty, null);
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        AtomicBoolean interruptFlag = new AtomicBoolean();
+
+        Thread caller = new Thread(() -> {
+            try {
+                bridge.call(() -> {
+                    ran.set(true);
+                    return 1;
+                }, Duration.ofSeconds(30));
+            } catch (Throwable throwable) {
+                thrown.set(throwable);
+            }
+            interruptFlag.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (queued.isEmpty() && (System.nanoTime() < deadline)) {
+            Thread.onSpinWait();
+        }
+        assertEquals(1, queued.size());
+        caller.interrupt();
+        caller.join(5_000);
+        assertFalse(caller.isAlive());
+
+        RpcException ex = assertInstanceOf(RpcException.class, thrown.get());
+        assertEquals(503, ex.getStatus());
+        assertTrue(interruptFlag.get(), "interrupt flag must be restored");
+        // The EDT finally gets round to the job: it must not run
+        queued.getFirst().run();
+        assertFalse(ran.get());
+    }
+
+    @Test
+    void interruptAfterStartWaitsForCompletion() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        EdtBridge bridge = new EdtBridge(runnable -> new Thread(runnable).start(), () -> {
+            started.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return Optional.empty();
+        }, null);
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        AtomicBoolean interruptFlag = new AtomicBoolean();
+
+        Thread caller = new Thread(() -> {
+            try {
+                outcome.set(bridge.call(() -> "done", Duration.ofSeconds(30)));
+            } catch (Throwable throwable) {
+                outcome.set(throwable);
+            }
+            interruptFlag.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        caller.interrupt();
+        Thread.sleep(200);
+        assertTrue(caller.isAlive(), "caller must keep waiting for a job that already started");
+        release.countDown();
+        caller.join(5_000);
+        assertEquals("done", outcome.get());
+        assertTrue(interruptFlag.get(), "interrupt flag must be restored");
     }
 
     @Test
