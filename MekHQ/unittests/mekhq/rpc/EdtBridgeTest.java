@@ -42,6 +42,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -99,15 +101,31 @@ class EdtBridgeTest {
     @Test
     void timeoutAfterStartWaitsForCompletion() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
-        EdtBridge bridge = new EdtBridge(runnable -> new Thread(runnable).start(), Optional::empty, null);
-
-        String result = bridge.call(() -> {
+        CountDownLatch release = new CountDownLatch(1);
+        Duration timeout = Duration.ofMillis(300);
+        // The busy check runs right after the job is claimed: hold the job there until well past the timeout
+        EdtBridge bridge = new EdtBridge(runnable -> new Thread(runnable).start(), () -> {
             started.countDown();
-            Thread.sleep(SHORT.toMillis() * 3);
-            return "done";
-        }, SHORT);
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-        assertEquals("done", result);
+            try {
+                release.await();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return Optional.empty();
+        }, null);
+
+        CompletableFuture<String> result = CompletableFuture.supplyAsync(() -> {
+            try {
+                return bridge.call(() -> "done", timeout);
+            } catch (Exception ex) {
+                throw new CompletionException(ex);
+            }
+        });
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        Thread.sleep(timeout.toMillis() * 2);
+        assertFalse(result.isDone(), "caller must keep waiting for a job that already started");
+        release.countDown();
+        assertEquals("done", result.get(5, TimeUnit.SECONDS));
     }
 
     @Test
