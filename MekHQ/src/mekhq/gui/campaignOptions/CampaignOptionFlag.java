@@ -54,7 +54,10 @@ public enum CampaignOptionFlag {
     RECOMMENDED("RECOMMENDED"),
 
     /** Feature is shown in the UI but not yet implemented */
-    UNIMPLEMENTED("UNIMPLEMENTED");
+    UNIMPLEMENTED("UNIMPLEMENTED"),
+
+    /** Option added by our personal fork (serelon/personal), not upstream MekHQ */
+    FORK_PATCH("FORK_PATCH");
 
     private static final String RESOURCE_BUNDLE = "mekhq.resources.CampaignOptionsDialog";
 

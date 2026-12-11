@@ -51,6 +51,7 @@ import megamek.Version;
 import megamek.client.ui.comboBoxes.MMComboBox;
 import megamek.client.ui.settings.SettingsFormPanel;
 import mekhq.campaign.personnel.enums.RandomMarriageMethod;
+import mekhq.gui.campaignOptions.CampaignOptionFlag;
 import mekhq.gui.campaignOptions.components.CampaignOptionsCheckBox;
 import mekhq.gui.campaignOptions.components.CampaignOptionsHeaderPanel;
 import mekhq.gui.campaignOptions.components.CampaignOptionsLabel;
@@ -159,7 +160,7 @@ class MarriagePage {
         chkLogMarriageNameChanges.addMouseListener(createTipPanelUpdater("LogMarriageNameChanges"));
 
         chkNoNameChangeOnMarriage = new CampaignOptionsCheckBox("NoNameChangeOnMarriage",
-              getMetadata(new Version("0.51.01")));
+              getMetadata(null, CampaignOptionFlag.FORK_PATCH));
         chkNoNameChangeOnMarriage.addMouseListener(createTipPanelUpdater("NoNameChangeOnMarriage"));
 
         // Layout the Panel

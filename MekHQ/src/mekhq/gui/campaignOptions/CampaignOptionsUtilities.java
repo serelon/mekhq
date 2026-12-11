@@ -35,6 +35,7 @@ package mekhq.gui.campaignOptions;
 import static megamek.client.ui.util.UIUtil.scaleForGUI;
 import static mekhq.utilities.MHQInternationalization.getTextAt;
 
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -158,19 +159,26 @@ public class CampaignOptionsUtilities {
               settingsBadge(CampaignOptionFlag.CUSTOM_SYSTEM),
               settingsBadge(CampaignOptionFlag.DOCUMENTED),
               settingsBadge(CampaignOptionFlag.IMPORTANT),
-              settingsBadge(CampaignOptionFlag.RECOMMENDED)));
+              settingsBadge(CampaignOptionFlag.RECOMMENDED),
+              settingsBadge(CampaignOptionFlag.FORK_PATCH)));
         entries.addAll(CampaignOptionsMetadata.addedSinceLegendEntries());
         return entries;
     }
 
     /** Resolves a campaign option flag into the generic badge value used by controls and legends. */
     public static SettingsBadge settingsBadge(CampaignOptionFlag flag) {
+        if (flag == CampaignOptionFlag.FORK_PATCH) {
+            return SettingsBadge.ofText(getTextAt(RESOURCE_BUNDLE, "badge.forkPatch.text"),
+                  Color.decode(getTextAt(RESOURCE_BUNDLE, "badge.forkPatch.color")),
+                  getTextAt(RESOURCE_BUNDLE, "legend.forkPatch"));
+        }
         String descriptionKey = switch (flag) {
             case CUSTOM_SYSTEM -> "legend.customSystem";
             case DOCUMENTED -> "legend.documented";
             case IMPORTANT -> "legend.important";
             case RECOMMENDED -> "legend.recommended";
             case UNIMPLEMENTED -> "legend.unimplemented";
+            case FORK_PATCH -> "legend.forkPatch";
         };
         return new SettingsBadge(flag.getSymbol().codePointAt(0), null, getTextAt(RESOURCE_BUNDLE, descriptionKey));
     }
