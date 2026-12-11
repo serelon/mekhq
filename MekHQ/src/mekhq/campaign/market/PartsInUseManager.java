@@ -36,6 +36,7 @@ import static mekhq.campaign.mission.resupplyAndCaches.Resupply.isProhibitedUnit
 
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -43,6 +44,7 @@ import java.util.stream.Collectors;
 
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.EquipmentType;
+import mekhq.campaign.finances.Money;
 import megamek.common.equipment.MiscType;
 import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.enums.BombType;
@@ -118,6 +120,8 @@ public class PartsInUseManager {
     private final ForceShoppingList shoppingList;
     private final mekhq.campaign.ForceQuartermaster quartermaster;
     private final Map<String, Double> partsInUseRequestedStockMap;
+
+    public record SellSummary(int typesSold, Money totalValue) {}
 
     /**
      * Creates a new {@link PartsInUseManager} for the campaign's main force.
@@ -602,6 +606,63 @@ public class PartsInUseManager {
                 --toBuy;
             }
         }
+    }
+
+    /**
+     * Sells parts from the warehouse that exceed the given threshold above each part's requested stock level.
+     *
+     * <p>For each part in the provided set, calculates how many units are above the sell ceiling
+     * ({@code useCount * requestedStock% * threshold / 10000}) and sells the excess.</p>
+     *
+     * @param partsInUse the set of {@link PartInUse} instances to check
+     * @param threshold  sell anything above this percentage of the requested stock level (e.g., 200.0 = 2×)
+     *
+     * @return a {@link SellSummary} with the count of distinct part types sold and the total sale value
+     */
+    public SellSummary sellExcessPartsInUse(Set<PartInUse> partsInUse, double threshold) {
+        int sold = 0;
+        Money totalValue = Money.zero();
+        for (PartInUse partInUse : partsInUse) {
+            int toSell = findSellExcessAmount(partInUse, threshold);
+            if (toSell <= 0) {
+                continue;
+            }
+            List<Part> spares = partInUse.getSpares();
+            int remaining = toSell;
+            for (Part spare : spares) {
+                if (remaining <= 0) {
+                    break;
+                }
+                if (spare.isPartUsedOrReserved()) {
+                    continue;
+                }
+                int spareQty = spare.getSellableQuantity();
+                if (spareQty <= 0) {
+                    continue;
+                }
+                if (spareQty >= remaining) {
+                    totalValue = totalValue.plus(spare.getActualValue().multipliedBy(remaining));
+                    quartermaster.sellPart(spare, remaining);
+                    remaining = 0;
+                } else {
+                    totalValue = totalValue.plus(spare.getActualValue().multipliedBy(spareQty));
+                    quartermaster.sellPart(spare, spareQty);
+                    remaining -= spareQty;
+                }
+            }
+            if (remaining < toSell) {
+                sold++;
+            }
+        }
+        return new SellSummary(sold, totalValue);
+    }
+
+    private int findSellExcessAmount(PartInUse partInUse, double threshold) {
+        if (partInUse.getUseCount() <= 0) {
+            return 0;
+        }
+        int ceiling = (int) Math.floor(partInUse.getRequestedStock() / 100.0 * threshold / 100.0 * partInUse.getUseCount());
+        return Math.max(0, partInUse.getStoreCount() - ceiling);
     }
 
 

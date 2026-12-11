@@ -141,6 +141,7 @@ public abstract class AbstractForce {
     // Parts-in-use / restock options
     private boolean ignoreMothballed = true;
     private boolean topUpWeekly = false;
+    private double sellExcessThreshold = 200.0;
     private PartQuality ignoreSparesUnderQuality = QUALITY_A;
     // Capacity / facility state
     private int temporaryPrisonerCapacity = DEFAULT_TEMPORARY_CAPACITY;
@@ -565,6 +566,14 @@ public abstract class AbstractForce {
 
     public void setTopUpWeekly(boolean topUpWeekly) {
         this.topUpWeekly = topUpWeekly;
+    }
+
+    public double getSellExcessThreshold() {
+        return sellExcessThreshold;
+    }
+
+    public void setSellExcessThreshold(double sellExcessThreshold) {
+        this.sellExcessThreshold = sellExcessThreshold;
     }
 
     public PartQuality getIgnoreSparesUnderQuality() {

@@ -2115,6 +2115,8 @@ public record CampaignXmlParser(InputStream is, MekHQ app) {
                 retVal.getPlayerForce().setIgnoreMothballed(Boolean.parseBoolean(wn2.getTextContent()));
             } else if (wn2.getNodeName().equalsIgnoreCase("topUpWeekly")) {
                 retVal.getPlayerForce().setTopUpWeekly(Boolean.parseBoolean(wn2.getTextContent()));
+            } else if (wn2.getNodeName().equalsIgnoreCase("sellExcessThreshold")) {
+                retVal.getPlayerForce().setSellExcessThreshold(Double.parseDouble(wn2.getTextContent()));
             } else if (wn2.getNodeName().equalsIgnoreCase("ignoreSparesUnderQuality")) {
                 PartQuality ignoreQuality = PartQuality.valueOf(wn2.getTextContent());
                 retVal.getPlayerForce().setIgnoreSparesUnderQuality(ignoreQuality);

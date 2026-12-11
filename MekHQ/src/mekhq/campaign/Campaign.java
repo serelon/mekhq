@@ -6515,6 +6515,7 @@ public class Campaign implements ITechManager {
     public void writePartInUseToXML(final PrintWriter pw, int indent) {
         MHQXMLUtility.writeSimpleXMLTag(pw, indent, "ignoreMothBalled", getPlayerForce().getIgnoreMothballed());
         MHQXMLUtility.writeSimpleXMLTag(pw, indent, "topUpWeekly", getPlayerForce().getTopUpWeekly());
+        MHQXMLUtility.writeSimpleXMLTag(pw, indent, "sellExcessThreshold", getPlayerForce().getSellExcessThreshold());
         MHQXMLUtility.writeSimpleXMLTag(pw,
               indent,
               "ignoreSparesUnderQuality",
