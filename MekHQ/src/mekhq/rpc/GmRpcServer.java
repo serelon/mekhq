@@ -46,7 +46,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -68,20 +67,17 @@ import mekhq.gui.CampaignGUI;
 import mekhq.gui.dialog.DataLoadingDialog;
 
 /**
- * Embedded localhost HTTP server that lets an external game-master tool read the live campaign and inject hand-authored
- * missions and scenarios into it.
+ * Embedded localhost HTTP server that lets an external game-master tool read the live campaign. (Read-only for now:
+ * the mission/scenario importer waits on the 0.51.01 contract model settling; see the {@code feature/gm-rpc} branch.)
  *
  * <p>The server is off unless the JVM is started with {@code -Dmekhq.rpc.port=<port>}. It binds to the loopback
  * address only, rejects requests whose {@code Host} header is not {@code 127.0.0.1:<port>} or
- * {@code localhost:<port>} (DNS rebinding), and requires every POST to carry the header {@code X-MekHQ-RPC: 1} and
- * {@code Content-Type: application/xml} (which a browser cannot send cross-origin without a preflight).</p>
+ * {@code localhost:<port>} (DNS rebinding), and only answers GET.</p>
  *
  * <p>Endpoints:</p>
  * <ul>
  *     <li>{@code GET /status} - liveness plus the campaign name and date; never waits on the EDT</li>
  *     <li>{@code GET /campaign.xml} - the campaign serialized exactly as in a save file (uncompressed)</li>
- *     <li>{@code POST /import/mission} - import a {@code <mission>} fragment (see {@link FragmentImporter})</li>
- *     <li>{@code POST /import/scenario?mission=<id>} - import a {@code <scenario>} fragment into a mission</li>
  * </ul>
  *
  * <p>All campaign access happens on the EDT through an {@link EdtBridge}, which refuses work while a modal dialog is
@@ -95,8 +91,6 @@ public class GmRpcServer {
     public static final String PORT_PROPERTY = "mekhq.rpc.port";
     /** Protocol version reported by {@code /status}. */
     public static final int RPC_VERSION = 1;
-    static final String AUTH_HEADER = "X-MekHQ-RPC";
-    static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
     private static final long MAX_DRAIN_BYTES = 32L * 1024 * 1024;
     static final Duration EDT_TIMEOUT = Duration.ofSeconds(30);
     private static final int THREADS = 4;
@@ -213,7 +207,7 @@ public class GmRpcServer {
             Campaign campaign = (supplier == null) ? null : supplier.get();
             if (campaign != null) {
                 LocalDate date = campaign.getLocalDate();
-                snapshot = new Snapshot(campaign.getName(), (date == null) ? null : date.toString());
+                snapshot = new Snapshot(campaign.getPlayerForce().getName(), (date == null) ? null : date.toString());
             }
         } catch (Throwable throwable) {
             LOGGER.warn(throwable, "GM RPC could not refresh its status snapshot");
@@ -289,21 +283,6 @@ public class GmRpcServer {
                 requireMethod(exchange, "GET");
                 handleCampaignXml(exchange);
             }
-            case "/import/mission" -> {
-                requireMethod(exchange, "POST");
-                byte[] body = readXmlBody(exchange);
-                FragmentImporter.ImportResult result = callOnEdt(
-                      () -> new FragmentImporter(campaignSupplier.get()).importMission(body));
-                sendJson(exchange, 200, result);
-            }
-            case "/import/scenario" -> {
-                requireMethod(exchange, "POST");
-                byte[] body = readXmlBody(exchange);
-                int missionId = parseMissionParameter(exchange.getRequestURI().getRawQuery());
-                FragmentImporter.ImportResult result = callOnEdt(
-                      () -> new FragmentImporter(campaignSupplier.get()).importScenario(missionId, body));
-                sendJson(exchange, 200, result);
-            }
             default -> throw new RpcException(404, "Unknown path " + path + " (" + method + ")");
         }
     }
@@ -362,41 +341,7 @@ public class GmRpcServer {
         }
     }
 
-    private static byte[] readXmlBody(HttpExchange exchange) throws IOException {
-        // Whatever is left unread is drained by send() before the response goes out
-        byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
-        if (body.length > MAX_BODY_BYTES) {
-            throw new RpcException(413, "Body larger than " + MAX_BODY_BYTES + " bytes");
-        }
-        String auth = exchange.getRequestHeaders().getFirst(AUTH_HEADER);
-        if ((auth == null) || !auth.trim().equals("1")) {
-            throw new RpcException(403, "Missing header " + AUTH_HEADER + ": 1");
-        }
-        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-        String mediaType = (contentType == null) ? "" : contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
-        if (!mediaType.equals("application/xml")) {
-            throw new RpcException(415, "Content-Type must be application/xml, got " + contentType);
-        }
-        if (body.length == 0) {
-            throw new RpcException(400, "Empty body");
-        }
-        return body;
-    }
 
-    static int parseMissionParameter(String rawQuery) {
-        if (rawQuery != null) {
-            for (String pair : rawQuery.split("&")) {
-                if (pair.startsWith("mission=")) {
-                    try {
-                        return Integer.parseInt(pair.substring("mission=".length()).trim());
-                    } catch (NumberFormatException ex) {
-                        throw new RpcException(400, "Query parameter 'mission' must be an integer");
-                    }
-                }
-            }
-        }
-        throw new RpcException(400, "Missing query parameter 'mission'");
-    }
 
     private static Map<String, Object> errorBody(String message) {
         Map<String, Object> body = new LinkedHashMap<>();

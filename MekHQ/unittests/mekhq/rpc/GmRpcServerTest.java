@@ -73,9 +73,6 @@ import testUtilities.MHQTestUtilities;
  */
 class GmRpcServerTest {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String MISSION_XML = "<mission type=\"mekhq.campaign.mission.Mission\"><name>Storyline</name>"
-                                                    + "<scenarios><scenario type=\"mekhq.campaign.mission.Scenario\">"
-                                                    + "<name>Ambush</name></scenario></scenarios></mission>";
 
     private record Response(int status, String headers, String body) {
         JsonNode json() throws IOException {
@@ -144,10 +141,6 @@ class GmRpcServerTest {
         return request("GET", path, "127.0.0.1:" + port, "", null);
     }
 
-    private Response post(String path, String xml) throws IOException {
-        return request("POST", path, "127.0.0.1:" + port,
-              "X-MekHQ-RPC: 1\r\nContent-Type: application/xml; charset=UTF-8\r\n", xml);
-    }
 
     @Test
     void status() throws IOException {
@@ -157,7 +150,7 @@ class GmRpcServerTest {
         JsonNode json = response.json();
         assertTrue(json.get("alive").asBoolean());
         assertEquals(1, json.get("rpc").asInt());
-        assertEquals(campaign.getName(), json.get("campaign").isNull() ? null : json.get("campaign").asText());
+        assertEquals(campaign.getPlayerForce().getName(), json.get("campaign").isNull() ? null : json.get("campaign").asText());
         assertEquals(campaign.getLocalDate().toString(), json.get("date").asText());
     }
 
@@ -177,9 +170,9 @@ class GmRpcServerTest {
     @Test
     void unknownPathAndWrongMethod() throws IOException {
         assertEquals(404, get("/nope").status());
-        Response wrongMethod = get("/import/mission");
+        Response wrongMethod = request("POST", "/status", "127.0.0.1:" + port, "", "");
         assertEquals(405, wrongMethod.status());
-        assertTrue(wrongMethod.headers().contains("Allow: POST"), wrongMethod.headers());
+        assertTrue(wrongMethod.headers().contains("Allow: GET"), wrongMethod.headers());
     }
 
     @Test
@@ -191,83 +184,26 @@ class GmRpcServerTest {
         assertTrue(response.body().contains("<campaign"));
     }
 
-    @Test
-    void postWithoutRpcHeaderRejected() throws IOException {
-        Response response = request("POST", "/import/mission", "127.0.0.1:" + port,
-              "Content-Type: application/xml\r\n", MISSION_XML);
-        assertEquals(403, response.status());
-        assertEquals(0, campaign.getMissions().size());
-    }
 
-    @Test
-    void postWithWrongContentTypeRejected() throws IOException {
-        Response response = request("POST", "/import/mission", "127.0.0.1:" + port,
-              "X-MekHQ-RPC: 1\r\nContent-Type: text/plain\r\n", MISSION_XML);
-        assertEquals(415, response.status());
-        assertEquals(0, campaign.getMissions().size());
-    }
 
-    @Test
-    void oversizedBodyRejected() throws IOException {
-        String big = "<mission>" + "x".repeat(GmRpcServer.MAX_BODY_BYTES) + "</mission>";
-        Response response = post("/import/mission", big);
-        assertEquals(413, response.status());
-    }
 
-    @Test
-    void importMissionThenScenario() throws IOException {
-        Response response = post("/import/mission", MISSION_XML);
-        assertEquals(200, response.status(), response.body());
-        JsonNode json = response.json();
-        int missionId = json.get("missionId").asInt();
-        assertEquals("Storyline", campaign.getMission(missionId).getName());
-        assertEquals(1, json.get("scenarioIds").size());
-        assertTrue(json.get("botForces").isArray());
 
-        Response scenario = post("/import/scenario?mission=" + missionId,
-              "<scenario type=\"mekhq.campaign.mission.Scenario\"><name>Second</name></scenario>");
-        assertEquals(200, scenario.status(), scenario.body());
-        assertEquals(missionId, scenario.json().get("missionId").asInt());
-        assertEquals(2, campaign.getMission(missionId).getScenarios().size());
-    }
 
-    @Test
-    void importScenarioErrors() throws IOException {
-        String xml = "<scenario type=\"mekhq.campaign.mission.Scenario\"><name>S</name></scenario>";
-        assertEquals(400, post("/import/scenario", xml).status());
-        assertEquals(400, post("/import/scenario?mission=abc", xml).status());
-        assertEquals(404, post("/import/scenario?mission=99", xml).status());
-    }
-
-    @Test
-    void validationErrorIs400() throws IOException {
-        Response response = post("/import/mission", "<mission><name>No type</name></mission>");
-        assertEquals(400, response.status());
-        assertTrue(response.json().get("error").asText().contains("type"));
-    }
 
     @Test
     void bindsToLoopbackOnly() {
         assertTrue(server.getAddress().getAddress().isLoopbackAddress(), String.valueOf(server.getAddress()));
     }
 
-    @Test
-    void emptyBodyRejected() throws IOException {
-        Response response = post("/import/mission", "");
-        assertEquals(400, response.status());
-        assertEquals(0, campaign.getMissions().size());
-    }
 
     @Test
     void largeBodyRejectedEarlyStillGetsResponse() throws IOException {
         String big = "x".repeat(1024 * 1024);
-        Response badHost = request("POST", "/import/mission", "evil.example:" + port,
-              "X-MekHQ-RPC: 1\r\nContent-Type: application/xml\r\n", big);
+        Response badHost = request("POST", "/status", "evil.example:" + port, "", big);
         assertEquals(403, badHost.status());
         assertNotNull(badHost.json().get("error"));
-        assertEquals(405, post("/status", big).status());
-        assertEquals(404, post("/nope", big).status());
-        assertEquals(0, campaign.getMissions().size());
+        assertEquals(405, request("POST", "/status", "127.0.0.1:" + port, "", big).status());
+        assertEquals(404, request("POST", "/nope", "127.0.0.1:" + port, "", big).status());
     }
 
     @Test
@@ -321,14 +257,4 @@ class GmRpcServerTest {
         }
     }
 
-    @Test
-    void busyIs409WithReason() throws IOException {
-        busy.set(Optional.of("modal dialog open: Campaign Options"));
-        Response response = post("/import/mission", MISSION_XML);
-        assertEquals(409, response.status());
-        assertEquals("modal dialog open: Campaign Options", response.json().get("busy").asText());
-        assertEquals(0, campaign.getMissions().size());
-        // status never consults the EDT
-        assertEquals(200, get("/status").status());
-    }
 }
