@@ -81,6 +81,7 @@ class MarriagePage {
     private JLabel lblCheckMutualAncestorsDepth;
     private JSpinner spnCheckMutualAncestorsDepth;
     private JCheckBox chkLogMarriageNameChanges;
+    private JCheckBox chkNoNameChangeOnMarriage;
 
     private JPanel pnlRandomMarriage;
     private JLabel lblRandomMarriageMethod;
@@ -157,6 +158,10 @@ class MarriagePage {
               getMetadata(new Version("0.49.06")));
         chkLogMarriageNameChanges.addMouseListener(createTipPanelUpdater("LogMarriageNameChanges"));
 
+        chkNoNameChangeOnMarriage = new CampaignOptionsCheckBox("NoNameChangeOnMarriage",
+              getMetadata(new Version("0.51.01")));
+        chkNoNameChangeOnMarriage.addMouseListener(createTipPanelUpdater("NoNameChangeOnMarriage"));
+
         // Layout the Panel
         final SettingsFormPanel panel = new SettingsFormPanel("MarriageGeneralOptionsPanel",
                 LABEL_COLUMN_WIDTH,
@@ -167,6 +172,7 @@ class MarriagePage {
                 chkUsePrisonerMarriages);
         panel.addRow(lblCheckMutualAncestorsDepth, spnCheckMutualAncestorsDepth);
         panel.addCheckBox(chkLogMarriageNameChanges);
+        panel.addCheckBox(chkNoNameChangeOnMarriage);
 
         return panel;
     }
@@ -253,6 +259,7 @@ class MarriagePage {
         chkUsePrisonerMarriages.setSelected(model.usePrisonerMarriages);
         spnCheckMutualAncestorsDepth.setValue(model.checkMutualAncestorsDepth);
         chkLogMarriageNameChanges.setSelected(model.logMarriageNameChanges);
+        chkNoNameChangeOnMarriage.setSelected(model.noNameChangeOnMarriage);
         comboRandomMarriageMethod.setSelectedItem(model.randomMarriageMethod);
         chkUseRandomClanPersonnelMarriages.setSelected(model.useRandomClanPersonnelMarriages);
         chkUseRandomPrisonerMarriages.setSelected(model.useRandomPrisonerMarriages);
@@ -277,6 +284,7 @@ class MarriagePage {
         model.usePrisonerMarriages = chkUsePrisonerMarriages.isSelected();
         model.checkMutualAncestorsDepth = (int) spnCheckMutualAncestorsDepth.getValue();
         model.logMarriageNameChanges = chkLogMarriageNameChanges.isSelected();
+        model.noNameChangeOnMarriage = chkNoNameChangeOnMarriage.isSelected();
         model.randomMarriageMethod = comboRandomMarriageMethod.getSelectedItem();
         model.useRandomClanPersonnelMarriages = chkUseRandomClanPersonnelMarriages.isSelected();
         model.useRandomPrisonerMarriages = chkUseRandomPrisonerMarriages.isSelected();

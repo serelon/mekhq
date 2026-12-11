@@ -46,6 +46,7 @@ class RelationshipsOptionsModel {
     boolean usePrisonerMarriages;
     int checkMutualAncestorsDepth;
     boolean logMarriageNameChanges;
+    boolean noNameChangeOnMarriage;
     RandomMarriageMethod randomMarriageMethod;
     boolean useRandomClanPersonnelMarriages;
     boolean useRandomPrisonerMarriages;
@@ -93,6 +94,7 @@ class RelationshipsOptionsModel {
         usePrisonerMarriages = options.get(CampaignOption.USE_PRISONER_MARRIAGES);
         checkMutualAncestorsDepth = options.get(CampaignOption.CHECK_MUTUAL_ANCESTORS_DEPTH);
         logMarriageNameChanges = options.get(CampaignOption.LOG_MARRIAGE_NAME_CHANGES);
+        noNameChangeOnMarriage = options.get(CampaignOption.NO_NAME_CHANGE_ON_MARRIAGE);
         randomMarriageMethod = options.get(CampaignOption.RANDOM_MARRIAGE_METHOD);
         useRandomClanPersonnelMarriages = options.get(CampaignOption.USE_RANDOM_CLAN_PERSONNEL_MARRIAGES);
         useRandomPrisonerMarriages = options.get(CampaignOption.USE_RANDOM_PRISONER_MARRIAGES);
@@ -141,6 +143,7 @@ class RelationshipsOptionsModel {
         options.set(CampaignOption.USE_PRISONER_MARRIAGES, usePrisonerMarriages);
         options.set(CampaignOption.CHECK_MUTUAL_ANCESTORS_DEPTH, checkMutualAncestorsDepth);
         options.set(CampaignOption.LOG_MARRIAGE_NAME_CHANGES, logMarriageNameChanges);
+        options.set(CampaignOption.NO_NAME_CHANGE_ON_MARRIAGE, noNameChangeOnMarriage);
         options.set(CampaignOption.RANDOM_MARRIAGE_METHOD, randomMarriageMethod);
         options.set(CampaignOption.USE_RANDOM_CLAN_PERSONNEL_MARRIAGES, useRandomClanPersonnelMarriages);
         options.set(CampaignOption.USE_RANDOM_PRISONER_MARRIAGES, useRandomPrisonerMarriages);
